@@ -4,7 +4,7 @@
 //   점수 3 이상 → 바로 카톡 / 수업·근로 시간(평일 10~14시)과 밤(0~7시)엔 5 이상만 / 그 아래는 다음 아침·밤 브리핑에 합쳐요.
 //   node monitor.js --dry   → 카톡 안 보내고 화면에만
 const B = require('./briefing.js');
-const { chart, rss, trumpPosts, scoreItems, send, kstNow, pct, sgn, cfg, state } = B;
+const { hk, chart, rss, trumpPosts, scoreItems, send, kstNow, pct, sgn, cfg, state } = B;
 const fs = require('fs');
 const path = require('path');
 
@@ -70,10 +70,10 @@ async function main() {
   for (const h of cfg.holdings) {
     const c = await chart(h.sym, '1mo');
     if (!c || c.length < 2) continue;
-    const px = c.at(-1), d1 = pct(px, c.at(-2)), prev = state.last[h.sym];
+    const px = c.at(-1), d1 = pct(px, c.at(-2)), prev = state.last[hk(h.sym)];
     if (Math.abs(d1) >= 10) add(4, `h:${h.sym}:${day}`, `⚠️ ${h.name} 하루 ${sgn(d1)}`);
     else if (prev && Math.abs(pct(px, prev.px)) >= 7) add(3, `h7:${h.sym}:${day}`, `⚠️ ${h.name} 지난 확인 대비 ${sgn(pct(px, prev.px))}`);
-    state.last[h.sym] = { ...(prev || {}), px };
+    state.last[hk(h.sym)] = { ...(prev || {}), px };
   }
 
   // 3) 뉴스: 새 헤드라인 중 큰 일 단어가 여러 매체에 같이 나오면 경보
@@ -115,9 +115,9 @@ async function main() {
     await send([`⚡ ${hhmm} 큰 변화 ${go.length}건`, ...go.slice(0, 8).map(a => a.text),
       '자세한 분석은 다음 PC 분석 때. 바로 매매하지 말기.']);
     go.forEach(a => { state.alerts[a.key] = Date.now(); });
-  } else console.log('보낼 만한 큰 변화 없음');
+  }
   // 수업 시간에 보류된 건 다음 실행 때 다시 보도록 표시하지 않음
-  console.log('보류:', held.map(a => a.text).join(' | ') || '없음');
+  console.log(`보낸 알림 ${go.length}건, 보류 ${held.length}건`);   // 내용은 공개 로그에 안 찍어요
 
   // 상태 정리 (오래된 기록은 버림)
   state.news = [...new Set([...uniq.map(x => x.link), ...state.news])].slice(0, 1500);

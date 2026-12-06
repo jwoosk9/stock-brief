@@ -29,6 +29,8 @@ const isKR = sym => /\.(KS|KQ)$/.test(sym);
 const money = (v, sym) => (isKR(sym) ? Math.round(v).toLocaleString('ko-KR') + '원' : '$' + v.toFixed(2));
 const kstNow = () => new Date(Date.now() + 9 * 3600e3);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// 캐시에 종목 기호가 그대로 남지 않게 해시로 저장
+const hk = sym => require('crypto').createHash('sha256').update('sb:' + sym).digest('hex').slice(0, 16);
 
 async function chart(sym, range = '6mo') {
   for (const host of ['query1', 'query2']) {
@@ -120,7 +122,7 @@ async function kakaoToken() {
   if (process.env.KAKAO_CLIENT_SECRET) body.set('client_secret', process.env.KAKAO_CLIENT_SECRET);
   const r = await fetch('https://kauth.kakao.com/oauth/token', { method: 'POST', body });
   const j = await r.json();
-  if (!j.access_token) throw new Error('카카오 토큰 갱신 실패: ' + JSON.stringify(j));
+  if (!j.access_token) throw new Error('카카오 토큰 갱신 실패: ' + (j.error || '') + ' ' + (j.error_code || ''));
   // 리프레시 토큰은 만료 1달 전부터 새로 나와요. 새로 나오면 워크플로가 GitHub 비밀값을 바꿔요.
   if (j.refresh_token && process.env.RUNNER_TEMP) fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'kakao_new_refresh'), j.refresh_token);
   return j.access_token;
@@ -137,15 +139,16 @@ function chunk200(lines) {
 }
 async function send(lines) {
   const parts = chunk200(lines);
-  if (DRY) { parts.forEach((p, i) => console.log(`--- 카톡 ${i + 1}/${parts.length} (${p.length}자)\n${p}`)); return; }
+  const quiet = !!process.env.GITHUB_ACTIONS;   // 공개 로그에 내용 안 남기기
+  if (DRY) { parts.forEach((p, i) => console.log(quiet ? `카톡 ${i + 1}/${parts.length} (${p.length}자)` : `--- 카톡 ${i + 1}/${parts.length} (${p.length}자)\n${p}`)); return; }
   const token = await kakaoToken();
-  if (!token) { console.log('[카카오 설정 없음]\n' + parts.join('\n---\n')); return; }
+  if (!token) { console.log(`[카카오 설정 없음] 보낼 메시지 ${parts.length}개` + (quiet ? '' : '\n' + parts.join('\n---\n'))); return; }
   for (const p of parts.slice(0, 8)) {
     const tpl = { object_type: 'text', text: p, link: { web_url: REPORT_URL, mobile_web_url: REPORT_URL }, button_title: '시장 보기' };
     const r = await fetch('https://kapi.kakao.com/v2/api/talk/memo/default/send', {
       method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: new URLSearchParams({ template_object: JSON.stringify(tpl) }),
     });
-    if (!r.ok) throw new Error('카톡 전송 실패: ' + (await r.text()));
+    if (!r.ok) throw new Error('카톡 전송 실패: HTTP ' + r.status);
     await sleep(800);
   }
 }
@@ -226,8 +229,8 @@ async function main() {
   }
   M.push('', '## 내 원칙', '', PRINCIPLES.replace(/^# .*\n/, ''));
   // 공개 저장소라 정리 페이지는 커밋하지 않고 실행 로그(Actions 요약)에만 남겨요
-  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, M.join('\n'));
-  else fs.writeFileSync(path.join(DIR, 'BRIEFING.local.md'), M.join('\n'));
+  // 공개 저장소는 실행 로그도 누구나 볼 수 있어서, 종목·평단이 들어간 내용은 로그에 절대 안 찍어요 (PC에서 돌릴 때만 파일로)
+  if (!process.env.GITHUB_ACTIONS) fs.writeFileSync(path.join(DIR, 'BRIEFING.local.md'), M.join('\n'));
 
   // ----- 카톡 -----
   const newTrump = trump.scored.filter(t => !state.seen.includes(t.link));
@@ -245,21 +248,21 @@ async function main() {
   } else {
     // 중간 시간대: 바뀐 것만
     for (const x of holds) {
-      const prev = state.last[x.sym];
+      const prev = state.last[hk(x.sym)];
       if (prev && prev.v !== x.v) L.push(`🔔 ${x.name.replace(/\(.*\)/, '')} 결론 바뀜: ${prev.v} → ${x.v}`);
       if (prev && Math.abs(pct(x.px, prev.px)) >= R.watchMovePct) L.push(`📈 ${x.name.replace(/\(.*\)/, '')} 지난 알림 대비 ${sgn(pct(x.px, prev.px))}`);
     }
-    for (const x of watches) { const prev = state.last[x.sym]; if (prev && prev.v !== x.v) L.push(`🔔 ${x.name.replace(/\(.*\)/, '')}: ${prev.v} → ${x.v}`); }
+    for (const x of watches) { const prev = state.last[hk(x.sym)]; if (prev && prev.v !== x.v) L.push(`🔔 ${x.name.replace(/\(.*\)/, '')}: ${prev.v} → ${x.v}`); }
     newTrump.filter(t => Math.abs(t.s) >= R.watchEventScore).slice(0, 2).forEach(t => L.push(`🇺🇸 트럼프 새 글 [${t.s}] ${t.title.slice(0, 90)}`));
     if (L.length) L.unshift(`⚡ ${hhmm} 변동 알림`);
   }
   if (L.length) await send(L); else console.log('바뀐 것 없음, 카톡 안 보냄');
 
   // 상태 저장 (다음 --watch 비교용)
-  [...holds, ...watches].forEach(x => { state.last[x.sym] = { v: x.v, px: x.px }; });
+  [...holds, ...watches].forEach(x => { state.last[hk(x.sym)] = { v: x.v, px: x.px }; });
   state.seen = [...new Set([...trump.scored.map(t => t.link), ...state.seen])].slice(0, 200);
   if (!DRY) { fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true }); fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1)); }
 }
 
-module.exports = { judgeHolding, judgeWatch, score, scoreItems, chunk200, chart, rss, news, trumpPosts, send, kstNow, pct, sgn, cfg, state, STATE_FILE, REPORT_URL };
+module.exports = { hk, judgeHolding, judgeWatch, score, scoreItems, chunk200, chart, rss, news, trumpPosts, send, kstNow, pct, sgn, cfg, state, STATE_FILE, REPORT_URL };
 if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });
