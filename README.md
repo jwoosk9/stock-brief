@@ -7,5 +7,5 @@
 - `briefing.js`: 한국 07:30, 22:30 전체 브리핑 (종목별 원칙 판단 + 이벤트 점수)
 - `kakao-setup.js`: 카카오 "나에게 보내기" 처음 연결
 
-비밀값: PORTFOLIO_JSON, PRINCIPLES_MD, KAKAO_REST_KEY, KAKAO_REFRESH_TOKEN, (KAKAO_CLIENT_SECRET), (GH_PAT: 카카오 열쇠 자동 갱신)
+비밀값: PORTFOLIO_JSON, PRINCIPLES_MD, KAKAO_REST_KEY, KAKAO_REFRESH_TOKEN, (KAKAO_CLIENT_SECRET). 카카오 새 리프레시 토큰은 클라이언트 시크릿으로 암호화해 캐시에 저장(GH_PAT 불필요)
 형식 예시는 `portfolio.example.json`.

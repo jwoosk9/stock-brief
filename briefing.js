@@ -115,16 +115,44 @@ function judgeWatch(w, c, ev, macro) {
 }
 
 // ---------- 카카오톡 나에게 보내기 ----------
-async function kakaoToken() {
-  const key = process.env.KAKAO_REST_KEY, rt = process.env.KAKAO_REFRESH_TOKEN;
-  if (!key || !rt) return null;
+// 새 리프레시 토큰은 GitHub 캐시(.state/kakao.enc)에 암호화해서 둬요.
+// 키는 클라이언트 시크릿에서 만들기 때문에 시크릿이 없는 쪽(포크 등)은 캐시를 봐도 못 풀어요.
+const KAKAO_FILE = path.join('.state', 'kakao.enc');
+function kkKey() {
+  return require('crypto').createHash('sha256').update('kk:' + (process.env.KAKAO_CLIENT_SECRET || '') + ':' + process.env.KAKAO_REST_KEY).digest();
+}
+function saveRefresh(rt) {
+  const c = require('crypto'), iv = c.randomBytes(12), ci = c.createCipheriv('aes-256-gcm', kkKey(), iv);
+  const enc = Buffer.concat([ci.update(rt, 'utf8'), ci.final()]);
+  fs.mkdirSync('.state', { recursive: true });
+  fs.writeFileSync(KAKAO_FILE, JSON.stringify({ iv: iv.toString('base64'), tag: ci.getAuthTag().toString('base64'), d: enc.toString('base64') }));
+}
+function loadRefresh() {
+  try {
+    const o = JSON.parse(fs.readFileSync(KAKAO_FILE, 'utf8'));
+    const de = require('crypto').createDecipheriv('aes-256-gcm', kkKey(), Buffer.from(o.iv, 'base64'));
+    de.setAuthTag(Buffer.from(o.tag, 'base64'));
+    return Buffer.concat([de.update(Buffer.from(o.d, 'base64')), de.final()]).toString('utf8');
+  } catch { return null; }
+}
+async function refreshWith(key, rt) {
   const body = new URLSearchParams({ grant_type: 'refresh_token', client_id: key, refresh_token: rt });
   if (process.env.KAKAO_CLIENT_SECRET) body.set('client_secret', process.env.KAKAO_CLIENT_SECRET);
   const r = await fetch('https://kauth.kakao.com/oauth/token', { method: 'POST', body });
-  const j = await r.json();
+  return r.json();
+}
+let _kakaoAccess = null;
+async function kakaoToken() {
+  if (_kakaoAccess) return _kakaoAccess;
+  const key = process.env.KAKAO_REST_KEY, secretRt = process.env.KAKAO_REFRESH_TOKEN;
+  if (!key || !secretRt) return null;
+  const cached = loadRefresh();
+  let j = cached ? await refreshWith(key, cached) : {};
+  if (!j.access_token) j = await refreshWith(key, secretRt);
   if (!j.access_token) throw new Error('카카오 토큰 갱신 실패: ' + (j.error || '') + ' ' + (j.error_code || ''));
-  // 리프레시 토큰은 만료 1달 전부터 새로 나와요. 새로 나오면 워크플로가 GitHub 비밀값을 바꿔요.
-  if (j.refresh_token && process.env.RUNNER_TEMP) fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'kakao_new_refresh'), j.refresh_token);
+  // 리프레시 토큰은 만료 1달 전부터 새로 나와요. 새로 나오면 암호화해서 캐시에 저장해요.
+  if (j.refresh_token) saveRefresh(j.refresh_token);
+  _kakaoAccess = j.access_token;
   return j.access_token;
 }
 function chunk200(lines) {

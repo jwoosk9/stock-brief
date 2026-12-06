@@ -46,10 +46,3 @@ jobs:
         with:
           path: .state
           key: state-${{ github.run_id }}
-      - name: 카카오 열쇠 새로 나왔으면 비밀값 바꾸기
-        if: always()
-        env:
-          GH_TOKEN: ${{ secrets.GH_PAT }}
-        run: |
-          f="$RUNNER_TEMP/kakao_new_refresh"
-          if [ -f "$f" ] && [ -n "$GH_TOKEN" ]; then gh secret set KAKAO_REFRESH_TOKEN --repo "$GITHUB_REPOSITORY" < "$f" && echo "카카오 열쇠 갱신함"; fi
