@@ -54,9 +54,11 @@ async function main() {
   const day = now.toISOString().slice(0, 10);
 
   // 1) 지표
+  let gaugeOk = 0;
   for (const [sym, name, th] of GAUGES) {
     const c = await chart(sym, '1mo');
     if (!c || c.length < 2) continue;
+    gaugeOk++;
     const px = c.at(-1), prev = c.at(-2), d = pct(px, prev), dAbs = px - prev;
     let hit = false;
     if (th.pct && Math.abs(d) >= th.pct) hit = true;
@@ -93,12 +95,14 @@ async function main() {
   scored.filter(x => x.mine && x.s <= -3).slice(0, 2).forEach(x => add(3, `m:${x.link}`, `📰 ${x.mine} 악재 [${x.s}] ${x.title.slice(0, 80)}`));
 
   // 4) 트럼프 새 글
-  const tp = scoreItems(await trumpPosts());
+  const tpRaw = await trumpPosts(), tpN = tpRaw.length;
+  const tp = scoreItems(tpRaw);
   tp.scored.filter(t => !state.seen.includes(t.link) && Math.abs(t.s) >= 3)
     .forEach(t => add(Math.abs(t.s) >= 5 ? 5 : 3, `t:${t.link}`, `🇺🇸 트럼프 [${t.s}] ${t.title.slice(0, 90)}`));
 
   // 5) 경제 일정: 24시간 안에 나오는 큰 지표 (하루 한 번만)
-  for (const e of await calendar()) {
+  const cal = await calendar(), calN = cal.length;
+  for (const e of cal) {
     const left = (e.t - Date.now()) / 3600e3;
     if (left > 0 && left <= 24) {
       const kst = new Date(e.t + 9 * 3600e3).toISOString().slice(5, 16).replace('T', ' ');
@@ -117,7 +121,7 @@ async function main() {
     go.forEach(a => { state.alerts[a.key] = Date.now(); });
   }
   // 수업 시간에 보류된 건 다음 실행 때 다시 보도록 표시하지 않음
-  console.log(`보낸 알림 ${go.length}건, 보류 ${held.length}건`);   // 내용은 공개 로그에 안 찍어요
+  console.log(`지표 ${gaugeOk}/${GAUGES.length}개 받음, 새 뉴스 ${uniq.length}건, 트럼프 글 ${tpN}건, 일정 ${calN}건 / 보낸 알림 ${go.length}건, 보류 ${held.length}건`);   // 내용은 공개 로그에 안 찍어요
 
   // 상태 정리 (오래된 기록은 버림)
   state.news = [...new Set([...uniq.map(x => x.link), ...state.news])].slice(0, 1500);
