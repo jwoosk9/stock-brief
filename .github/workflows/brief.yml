@@ -1,0 +1,55 @@
+name: 주식 비서 (감시 + 브리핑)
+
+on:
+  schedule:
+    # 한국 시간 3시간마다: 01:30 04:30 07:30 10:30 13:30 16:30 19:30 22:30
+    - cron: '30 1,4,7,10,13,16,19,22 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '무엇을 돌릴지'
+        type: choice
+        options: [브리핑, 감시]
+        default: 브리핑
+
+concurrency: brief
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    env:
+      PORTFOLIO_JSON: ${{ secrets.PORTFOLIO_JSON }}
+      PRINCIPLES_MD: ${{ secrets.PRINCIPLES_MD }}
+      KAKAO_REST_KEY: ${{ secrets.KAKAO_REST_KEY }}
+      KAKAO_CLIENT_SECRET: ${{ secrets.KAKAO_CLIENT_SECRET }}
+      KAKAO_REFRESH_TOKEN: ${{ secrets.KAKAO_REFRESH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      # 지난 실행 기록(본 뉴스, 보낸 알림)은 공개 저장소에 안 올리고 GitHub 캐시에 둬요
+      - uses: actions/cache/restore@v4
+        with:
+          path: .state
+          key: state-${{ github.run_id }}
+          restore-keys: state-
+      - name: 감시 (큰 변화만 카톡)
+        if: github.event_name == 'schedule' || inputs.mode == '감시'
+        run: node monitor.js
+      - name: 전체 브리핑 (한국 07시대, 22시대 실행이거나 손으로 '브리핑' 고른 경우)
+        run: |
+          h=$(TZ=Asia/Seoul date +%H)
+          if [ "${{ inputs.mode }}" = "브리핑" ] || [ "$h" = "07" ] || [ "$h" = "08" ] || [ "$h" = "22" ] || [ "$h" = "23" ]; then node briefing.js; else echo "브리핑 시간 아님 ($h시)"; fi
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: .state
+          key: state-${{ github.run_id }}
+      - name: 카카오 열쇠 새로 나왔으면 비밀값 바꾸기
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          f="$RUNNER_TEMP/kakao_new_refresh"
+          if [ -f "$f" ] && [ -n "$GH_TOKEN" ]; then gh secret set KAKAO_REFRESH_TOKEN --repo "$GITHUB_REPOSITORY" < "$f" && echo "카카오 열쇠 갱신함"; fi
