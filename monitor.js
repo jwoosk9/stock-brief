@@ -32,6 +32,12 @@ const QUERIES = [
 const SEVERE = ['속보', '폭락', '급락', '패닉', '전쟁 발발', '공습', '침공', '셧다운', '디폴트', '파산', '서킷브레이커', '사이드카',
   'crash', 'plunge', 'selloff', 'sell-off', 'turmoil', 'invasion', 'shutdown', 'default', 'bankruptcy', 'circuit breaker', 'market rout'];
 
+// 보는 유튜브 채널 (채널 ID는 채널 페이지 주소나 검색으로 확인)
+const YT_CHANNELS = [
+  ['UChY8VUjXv0aA7RF9hDQ0ISg', '교양이를 부탁해'],
+  ['UC7JriZyW6E5phUSKfjoaEPA', '미과장'],
+];
+
 const gnews = (q, lang) => rss(lang === 'ko'
   ? `https://news.google.com/rss/search?q=${encodeURIComponent(q + ' when:1d')}&hl=ko&gl=KR&ceid=KR:ko`
   : `https://news.google.com/rss/search?q=${encodeURIComponent(q + ' when:1d')}&hl=en-US&gl=US&ceid=US:en`, 6);
@@ -114,6 +120,24 @@ async function main() {
     if (t.state !== '팽팽함') state.policy[t.id] = t.state;
   }
 
+  // 4-3) 유튜브 새 영상: 제목으로 어느 정책 주제인지 붙여서 알림. 처음 실행 땐 기존 영상만 기억하고 안 보냄
+  const firstYt = !state.yt;
+  state.yt = state.yt || [];
+  let ytN = 0;
+  for (const [id, ch] of YT_CHANNELS) {
+    const vids = await rss(`https://www.youtube.com/feeds/videos.xml?channel_id=${id}`, 72);
+    ytN += vids.length;
+    for (const v of vids) {
+      if (state.yt.includes(v.link)) continue;
+      if (!firstYt) {
+        const tags = P.tagThemes(v.title);
+        add(3, `y:${v.link}`, `▶ ${ch} 새 영상: ${v.title.slice(0, 70)}${tags.length ? ' [' + tags.join('·') + ']' : ''}\n${v.link}`);
+      }
+      else state.yt.push(v.link);   // 처음엔 기존 영상만 기억. 이후엔 보낸 기록(state.alerts)으로 중복 방지 → 수업 시간에 보류된 것도 다음에 다시 나감
+    }
+  }
+  state.yt = state.yt.slice(-200);
+
   // 5) 경제 일정: 24시간 안에 나오는 큰 지표 (하루 한 번만)
   const cal = await calendar(), calN = cal.length;
   for (const e of cal) {
@@ -135,7 +159,7 @@ async function main() {
     go.forEach(a => { state.alerts[a.key] = Date.now(); });
   }
   // 수업 시간에 보류된 건 다음 실행 때 다시 보도록 표시하지 않음
-  console.log(`지표 ${gaugeOk}/${GAUGES.length}개 받음, 새 뉴스 ${uniq.length}건, 트럼프 글 ${tpN}건, 일정 ${calN}건 / 보낸 알림 ${go.length}건, 보류 ${held.length}건`);   // 내용은 공개 로그에 안 찍어요
+  console.log(`지표 ${gaugeOk}/${GAUGES.length}개 받음, 새 뉴스 ${uniq.length}건, 트럼프 글 ${tpN}건, 영상 ${ytN}건, 일정 ${calN}건 / 보낸 알림 ${go.length}건, 보류 ${held.length}건`);   // 내용은 공개 로그에 안 찍어요
 
   // 상태 정리 (오래된 기록은 버림)
   state.news = [...new Set([...uniq.map(x => x.link), ...state.news])].slice(0, 1500);

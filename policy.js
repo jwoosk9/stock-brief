@@ -5,52 +5,52 @@
 
 // dir: + 쪽 이름 / - 쪽 이름, up/down: 그 쪽을 뜻하는 단어, plus/minus: 그 쪽으로 갈 때 수혜 종목(야후 기호)
 const THEMES = [
-  { id: 'rates', name: '연준 금리', q: ['Federal Reserve rate', '연준 금리'],
+  { id: 'rates', tags: ['연준', '금리', '긴축', 'FOMC', '파월', '유동성', 'Fed'], name: '연준 금리', q: ['Federal Reserve rate', '연준 금리'],
     dir: ['인하 쪽', '동결·인상 쪽'],
     up: ['rate cut', 'cuts rates', 'cut rates', 'dovish', 'easing', 'lower rates', '금리 인하', '인하 기대', '완화적'],
     down: ['rate hike', 'raise rates', 'hawkish', 'hold rates', 'higher for longer', 'sticky inflation', '금리 인상', '동결', '매파'],
     plus: ['QQQ', 'IWM', 'XBI', 'VNQ'], minus: ['KBE', 'XLF'] },
-  { id: 'tariff', name: '관세·무역', q: ['tariffs Trump', '관세 트럼프'],
+  { id: 'tariff', tags: ['관세', '무역', '수출입'], name: '관세·무역', q: ['tariffs Trump', '관세 트럼프'],
     dir: ['강화 쪽', '완화 쪽'],
     up: ['new tariffs', 'raise tariffs', 'tariff hike', 'impose tariffs', 'tariffs on', 'trade war', 'retaliat*', '관세 부과', '관세 인상', '보복 관세'],
     down: ['trade deal', 'tariff pause', 'exemption', 'lower tariffs', 'tariff cut', 'truce', 'agreement', '관세 유예', '관세 인하', '무역 합의', '면제'],
     plus: ['NUE', 'STLD', 'CAT'], minus: ['AAPL', 'NKE', 'WMT', 'EWY'] },
-  { id: 'chips', name: '반도체 수출통제', q: ['chip export controls China', '반도체 수출 통제'],
+  { id: 'chips', tags: ['반도체', '수출 통제', '엔비디아', '칩'], name: '반도체 수출통제', q: ['chip export controls China', '반도체 수출 통제'],
     dir: ['강화 쪽', '완화 쪽'],
     up: ['export control', 'export ban', 'restrict*', 'blacklist', 'entity list', 'crackdown', '수출 통제', '수출 금지', '제재'],
     down: ['allow sales', 'approve sales', 'license granted', 'ease restrictions', 'lift ban', 'resume sales', '수출 허용', '규제 완화'],
     plus: ['INTC', 'MU'], minus: ['NVDA', 'AMD', 'ASML', 'SMH'] },
-  { id: 'ai', name: 'AI·데이터센터 투자', q: ['AI data center investment', 'AI 데이터센터 투자'],
+  { id: 'ai', tags: ['AI', '인공지능', '데이터센터', '빅테크 투자'], name: 'AI·데이터센터 투자', q: ['AI data center investment', 'AI 데이터센터 투자'],
     dir: ['확대 쪽', '둔화 쪽'],
     up: ['data center', 'capex', 'investment', 'stargate', 'expand', 'billion', 'gigawatt', '투자 확대', '데이터센터'],
     down: ['ai bubble', 'cut capex', 'slowdown', 'overbuild', 'cancel', 'delay', '거품', '투자 축소'],
     plus: ['NVDA', 'AVGO', 'VRT', 'ANET', 'CEG'], minus: [] },
-  { id: 'energy', name: '에너지·원전', q: ['energy policy nuclear oil drilling', '원전 정책 에너지'],
+  { id: 'energy', tags: ['유가', '기름값', '원전', '에너지', 'LNG'], name: '에너지·원전', q: ['energy policy nuclear oil drilling', '원전 정책 에너지'],
     dir: ['화석·원전 확대 쪽', '재생에너지 우대 쪽'],
     up: ['nuclear', 'smr', 'drilling', 'lng export', 'oil leasing', 'coal', 'energy dominance', '원전', '원자력'],
     down: ['renewable', 'solar credit', 'wind project', 'clean energy credit', 'climate rule', '재생에너지', '태양광'],
     plus: ['CEG', 'CCJ', 'XOM', 'LNG'], minus: ['ENPH', 'TAN'] },
-  { id: 'defense', name: '방산·지정학', q: ['defense spending war ceasefire', '국방비 전쟁 휴전'],
+  { id: 'defense', tags: ['전쟁', '방산', '지정학', '휴전'], name: '방산·지정학', q: ['defense spending war ceasefire', '국방비 전쟁 휴전'],
     dir: ['긴장 고조 쪽', '긴장 완화 쪽'],
     up: ['defense spending', 'military aid', 'missile', 'escalat*', 'attack', 'invasion', 'war', '국방비', '공습', '확전'],
     down: ['ceasefire', 'peace talks', 'peace deal', 'truce', 'de-escalat*', '휴전', '평화 협상', '종전'],
     plus: ['LMT', 'RTX', 'NOC', 'ITA'], minus: [] },
-  { id: 'drug', name: '약가·헬스케어', q: ['drug prices Trump pharma', '약가 인하 제약'],
+  { id: 'drug', tags: ['약가', '제약', '헬스케어'], name: '약가·헬스케어', q: ['drug prices Trump pharma', '약가 인하 제약'],
     dir: ['약가 압박 쪽', '압박 완화 쪽'],
     up: ['drug price', 'most favored nation', 'price cut', 'pharma tariff', 'medicare negotiation', '약가 인하'],
     down: ['deal with pharma', 'exempt', 'delay', 'pharma deal', '약가 합의'],
     plus: [], minus: ['LLY', 'PFE', 'MRK', 'XLV'] },
-  { id: 'crypto', name: '가상자산 규제', q: ['crypto regulation bill SEC', '가상자산 규제 법안'],
+  { id: 'crypto', tags: ['비트코인', '코인', '암호화폐', '가상자산', '스테이블'], name: '가상자산 규제', q: ['crypto regulation bill SEC', '가상자산 규제 법안'],
     dir: ['완화(친코인) 쪽', '강화 쪽'],
     up: ['stablecoin bill', 'crypto bill', 'strategic reserve', 'approve etf', 'clarity act', 'pro-crypto', '스테이블코인 법', '비트코인 비축'],
     down: ['crackdown', 'lawsuit', 'ban', 'enforcement', 'sec sues', '규제 강화', '단속'],
     plus: ['COIN', 'MSTR', 'HOOD'], minus: [] },
-  { id: 'bigtech', name: '빅테크 규제', q: ['antitrust Google Meta Apple', '빅테크 반독점'],
+  { id: 'bigtech', tags: ['반독점', '빅테크 규제', '구글', '애플', '메타'], name: '빅테크 규제', q: ['antitrust Google Meta Apple', '빅테크 반독점'],
     dir: ['강화 쪽', '완화 쪽'],
     up: ['antitrust', 'breakup', 'divest', 'monopoly ruling', 'lawsuit', '반독점', '분할', '과징금'],
     down: ['dismiss', 'settle', 'wins appeal', 'ruling favor', 'drops case', '기각', '승소'],
     plus: [], minus: ['GOOGL', 'META', 'AAPL', 'AMZN'] },
-  { id: 'fiscal', name: '재정·감세', q: ['tax cut budget shutdown Congress', '감세 예산 셧다운'],
+  { id: 'fiscal', tags: ['셧다운', '재정', '감세', '국채', '부채'], name: '재정·감세', q: ['tax cut budget shutdown Congress', '감세 예산 셧다운'],
     dir: ['부양 쪽', '긴축·마비 쪽'],
     up: ['tax cut', 'stimulus', 'spending bill', 'budget passed', 'rebate', '감세', '부양책', '예산 통과'],
     down: ['shutdown', 'debt ceiling', 'spending cut', 'default', 'doge cut', '셧다운', '부채한도', '지출 삭감'],
@@ -146,4 +146,10 @@ async function candidates(themes, chartOf, R, mine = new Set(), max = 3) {
   return pick;
 }
 
-module.exports = { THEMES, scoreTheme, analyzePolicy, exposure, candidates };
+// 영상 제목처럼 짧은 글이 어느 정책 주제에 걸리는지 (유튜브 새 영상 알림용)
+function tagThemes(text) {
+  const low = text.toLowerCase();
+  return THEMES.filter(t => (t.tags || []).some(w => low.includes(w.toLowerCase()))).map(t => t.name);
+}
+
+module.exports = { tagThemes, THEMES, scoreTheme, analyzePolicy, exposure, candidates };

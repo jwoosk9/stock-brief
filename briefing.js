@@ -58,11 +58,12 @@ async function rss(url, hours = 24) {
     const r = await fetch(url, { headers: { 'User-Agent': UA } });
     if (!r.ok) return [];
     const xml = await r.text(), cut = Date.now() - hours * 3600e3, out = [];
-    for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+    // RSS(<item>)와 Atom(<entry>, 유튜브) 둘 다
+    for (const m of xml.matchAll(/<(?:item|entry)>([\s\S]*?)<\/(?:item|entry)>/g)) {
       const g = tag => { const x = m[1].match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`)); return x ? decodeXml(x[1]) : ''; };
-      const t = Date.parse(g('pubDate'));
+      const t = Date.parse(g('pubDate') || g('published'));
       if (t && t < cut) continue;
-      out.push({ title: g('title'), desc: g('description'), link: g('link') || g('guid'), t: t || Date.now() });
+      out.push({ title: g('title'), desc: g('description'), link: g('link') || g('guid') || ((m[1].match(/<link[^>]*href="([^"]+)"/) || [])[1] || ''), t: t || Date.now() });
     }
     return out;
   } catch (e) { return []; }
