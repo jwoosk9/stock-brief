@@ -6,6 +6,7 @@
 //   node stock/briefing.js --dry     → 카톡 안 보내고 화면에만 출력
 const fs = require('fs');
 const path = require('path');
+const P = require('./policy.js');
 
 const DIR = __dirname;
 const UA = 'Mozilla/5.0';
@@ -67,7 +68,11 @@ async function rss(url, hours = 24) {
   } catch (e) { return []; }
 }
 const news = q => rss(`https://news.google.com/rss/search?q=${encodeURIComponent(q + ' when:1d')}&hl=ko&gl=KR&ceid=KR:ko`);
-const trumpPosts = () => rss('https://www.trumpstruth.org/feed');
+const trumpPosts = (hours = 24) => rss('https://www.trumpstruth.org/feed', hours);
+// 정책 방향용: 최근 N일 뉴스 (한글 들어가면 한국판, 아니면 미국판 구글 뉴스)
+const newsDays = (q, days) => rss(/[가-힣]/.test(q)
+  ? `https://news.google.com/rss/search?q=${encodeURIComponent(q + ' when:' + days + 'd')}&hl=ko&gl=KR&ceid=KR:ko`
+  : `https://news.google.com/rss/search?q=${encodeURIComponent(q + ' when:' + days + 'd')}&hl=en-US&gl=US&ceid=US:en`, days * 24);
 
 function score(text) {
   const low = text.toLowerCase(); let s = 0; const hits = [];
@@ -115,25 +120,33 @@ function judgeWatch(w, c, ev, macro) {
 }
 
 // ---------- 카카오톡 나에게 보내기 ----------
-// 새 리프레시 토큰은 GitHub 캐시(.state/kakao.enc)에 암호화해서 둬요.
-// 키는 클라이언트 시크릿에서 만들기 때문에 시크릿이 없는 쪽(포크 등)은 캐시를 봐도 못 풀어요.
-const KAKAO_FILE = path.join('.state', 'kakao.enc');
+// 카카오 리프레시 토큰은 2달짜리고, 만료 1달 전부터 쓸 때마다 새 토큰이 나와요.
+// 새 토큰은 클라이언트 시크릿에서 만든 열쇠로 AES-256-GCM 암호화해서 두 곳에 둬요.
+//   1) GitHub 캐시 .state/kakao.enc  2) 저장소의 kakao.enc (워크플로가 커밋 → 캐시가 날아가도 안전, 저장소 활동도 생김)
+// 열쇠(시크릿)는 GitHub Secrets에만 있어서, 공개 저장소의 암호문만으로는 못 풀어요.
+const KAKAO_FILES = [path.join(DIR, '.state', 'kakao.enc'), path.join(DIR, 'kakao.enc')];
 function kkKey() {
   return require('crypto').createHash('sha256').update('kk:' + (process.env.KAKAO_CLIENT_SECRET || '') + ':' + process.env.KAKAO_REST_KEY).digest();
 }
 function saveRefresh(rt) {
   const c = require('crypto'), iv = c.randomBytes(12), ci = c.createCipheriv('aes-256-gcm', kkKey(), iv);
   const enc = Buffer.concat([ci.update(rt, 'utf8'), ci.final()]);
-  fs.mkdirSync('.state', { recursive: true });
-  fs.writeFileSync(KAKAO_FILE, JSON.stringify({ iv: iv.toString('base64'), tag: ci.getAuthTag().toString('base64'), d: enc.toString('base64') }));
+  const body = JSON.stringify({ at: Date.now(), iv: iv.toString('base64'), tag: ci.getAuthTag().toString('base64'), d: enc.toString('base64') }) + '\n';
+  for (const f of KAKAO_FILES) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); }
 }
 function loadRefresh() {
-  try {
-    const o = JSON.parse(fs.readFileSync(KAKAO_FILE, 'utf8'));
-    const de = require('crypto').createDecipheriv('aes-256-gcm', kkKey(), Buffer.from(o.iv, 'base64'));
-    de.setAuthTag(Buffer.from(o.tag, 'base64'));
-    return Buffer.concat([de.update(Buffer.from(o.d, 'base64')), de.final()]).toString('utf8');
-  } catch { return null; }
+  // 두 곳 중 더 최근에 저장된 것
+  let best = null;
+  for (const f of KAKAO_FILES) {
+    try {
+      const o = JSON.parse(fs.readFileSync(f, 'utf8'));
+      const de = require('crypto').createDecipheriv('aes-256-gcm', kkKey(), Buffer.from(o.iv, 'base64'));
+      de.setAuthTag(Buffer.from(o.tag, 'base64'));
+      const rt = Buffer.concat([de.update(Buffer.from(o.d, 'base64')), de.final()]).toString('utf8');
+      if (!best || (o.at || 0) > best.at) best = { at: o.at || 0, rt };
+    } catch { /* 없거나 못 풂 */ }
+  }
+  return best && best.rt;
 }
 async function refreshWith(key, rt) {
   const body = new URLSearchParams({ grant_type: 'refresh_token', client_id: key, refresh_token: rt });
@@ -149,7 +162,8 @@ async function kakaoToken() {
   const cached = loadRefresh();
   let j = cached ? await refreshWith(key, cached) : {};
   if (!j.access_token) j = await refreshWith(key, secretRt);
-  if (!j.access_token) throw new Error('카카오 토큰 갱신 실패: ' + (j.error || '') + ' ' + (j.error_code || ''));
+  // 실패하면 실행이 빨간불(실패)로 끝나서 GitHub이 메일로 알려줘요. 그땐 README의 '카카오 다시 연결'대로 동의 한 번 다시.
+  if (!j.access_token) throw new Error('카카오 토큰 갱신 실패(재동의 필요): ' + (j.error || '') + ' ' + (j.error_code || ''));
   // 리프레시 토큰은 만료 1달 전부터 새로 나와요. 새로 나오면 암호화해서 캐시에 저장해요.
   if (j.refresh_token) saveRefresh(j.refresh_token);
   _kakaoAccess = j.access_token;
@@ -225,6 +239,14 @@ async function main() {
   const cashLine = cfg.cashUsd ? `현금 $${cfg.cashUsd} (${(cashWon / total * 100).toFixed(0)}%). 원칙 8: 넣을 땐 한 번 최대 $${Math.floor(cfg.cashUsd / 3)}` : '';
   const ex = existingSignals();
 
+  // 정책 방향 (전체 브리핑 때만, 7일 뉴스 + 트럼프 글)
+  let themes = [], expo = [], cands = [];
+  if (!WATCH) {
+    themes = await P.analyzePolicy({ fetchNews: newsDays, trump: await trumpPosts(168) });
+    expo = P.exposure(themes.filter(t => t.state !== '팽팽함'), cfg.holdings);
+    cands = await P.candidates(themes, sym => chart(sym, '3mo'), R, new Set(all.map(x => x.sym)));
+  }
+
   // ----- 정리 페이지 (BRIEFING.md) -----
   const M = [`# 내 주식 브리핑 ${today} ${hhmm} (한국 시간)`, '', '> 판단 보조 자료예요. 매매 결정은 직접 해요. 자동 주문 없음.', ''];
   M.push('## 한 줄 결론', '', [...holds, ...watches].map(x => `**${x.name}: ${x.v}**`).join(' · ') || '종목 없음', '');
@@ -237,6 +259,11 @@ async function main() {
   if (watches.length) {
     M.push('', '## 관심', '', '| 종목 | 현재가 | 전일비 | 예약매수가 | 결론 | 근거 |', '|---|---|---|---|---|---|');
     watches.forEach(x => M.push(`| ${x.name} | ${money(x.px, x.sym)} | ${sgn(x.d1)} | ${money(x.buy, x.sym)} | **${x.v}** | ${x.why.join(' / ')} |`));
+  }
+  if (themes.length) {
+    M.push('', '## 정책 방향 (최근 2일 vs 이전 5일)', '', '| 정책 | 방향 | 변화 | 최근2일 강:완 | 이전5일 | 근거 | 수혜 | 피해 |', '|---|---|---|---|---|---|---|---|');
+    themes.forEach(t => M.push(`| ${t.name} | ${t.state} | ${t.change || '-'} | ${t.recent.up}:${t.recent.down} | ${t.prior.up}:${t.prior.down} | ${t.evidence.slice(0, 80)} | ${t.winners.join(', ')} | ${t.losers.join(', ')} |`));
+    if (cands.length) M.push('', '### 관심 후보', '', ...cands.map(c => `- ${c.sym} (${c.theme} ${c.side}): **${c.v}**, ${c.why}`));
   }
   M.push('', '## 트럼프 발언 (24시간, 키워드 걸린 것만)', '');
   if (trump.scored.length) trump.scored.slice(0, 8).forEach(t => M.push(`- [${t.s > 0 ? '+' : ''}${t.s}] ${t.title.slice(0, 160)} (${t.hits.join(', ')}) [원문](${t.link})`));
@@ -264,15 +291,29 @@ async function main() {
   const newTrump = trump.scored.filter(t => !state.seen.includes(t.link));
   const L = [];
   if (!WATCH) {
-    L.push(`📊 ${today.slice(5)} ${hhmm} 내 주식`, [...holds, ...watches].map(x => `${x.name.replace(/\(.*\)/, '')}: ${x.v}`).join(' / ') || '종목 없음');
-    L.push(macro.map(m => `${m.n} ${sgn(m.d1)}`).join(' · '));
-    L.push(`이벤트 점수 ${macroEv}${macroEv <= R.eventBlock ? ' → 오늘 신규매수 보류' : ''}`);
-    if (cost) L.push(`주식 ${sgn(pct(stockWon, cost))} · ${cashLine}`);
-    if (nReview) L.push(`재검토 ${nReview}종목: 매수 이유 못 쓰면 정리 후보`);
-    holds.forEach(x => L.push(`• ${x.name} ${sgn(x.pnl ?? 0)} → ${x.v}${x.v === '재검토' ? '' : '. ' + (x.why[0] || '')}`));
-    watches.forEach(x => L.push(`• ${x.name.replace(/\(.*\)/, '')} ${money(x.px, x.sym)} 예약가 ${money(x.buy, x.sym)} → ${x.v}`));
-    trump.scored.slice(0, 2).forEach(t => L.push(`🇺🇸 [${t.s}] ${t.title.slice(0, 90)}`));
-    L.push('결론이 보유/대기면 앱 닫기. (판단 보조용)');
+    const live = themes.filter(t => t.state !== '팽팽함' || t.change);
+    const short = n => n.replace(/\(.*\)/, '');
+    // 1) 결론
+    L.push(`📊 ${today.slice(5)} ${hhmm} 정책 방향 브리핑`);
+    L.push('움직이는 정책: ' + (live.slice(0, 3).map(t => `${t.name} ${t.state}${t.change ? '(' + t.change + ')' : ''}`).join(' · ') || '뚜렷한 방향 없음'));
+    if (expo.length) expo.forEach(e => L.push(`내 ${short(e.name)}: ${e.plus.length ? e.plus.join('·') + ' 수혜' : ''}${e.plus.length && e.minus.length ? ' / ' : ''}${e.minus.length ? e.minus.join('·') + ' 피해' : ''}`));
+    else L.push('내 종목은 지금 뚜렷한 정책 수혜·피해 쪽에 안 걸려 있어');
+    // 2) 주제별 근거 (상위 3개)
+    live.slice(0, 3).forEach((t, i) => {
+      L.push(`${'①②③'[i]} ${t.name}: ${t.state}${t.change ? ', ' + t.change : ''} (최근2일 ${t.recent.up}:${t.recent.down}, 이전5일 ${t.prior.up}:${t.prior.down})`);
+      if (t.evidence) L.push(`근거: ${t.evidence.slice(0, 70)}`);
+      if (t.winners.length || t.losers.length) L.push(`수혜 ${t.winners.join('·') || '-'} / 피해 ${t.losers.join('·') || '-'}`);
+    });
+    // 3) 관심 후보 (원칙 적용)
+    if (cands.length) {
+      L.push(`관심 후보${cfg.cashUsd ? ` (원칙 8: 한 번 최대 $${Math.floor(cfg.cashUsd / 3)})` : ''}`);
+      cands.forEach(c => L.push(`• ${c.sym} [${c.theme}]: ${c.v}, ${c.why}`));
+    }
+    // 4) 내 종목 판정 한 줄씩
+    L.push(macro.map(m => `${m.n} ${sgn(m.d1)}`).join(' · ') + ` · 이벤트 ${macroEv}${macroEv <= R.eventBlock ? '(신규매수 보류)' : ''}`);
+    holds.forEach(x => L.push(`• ${short(x.name)} ${sgn(x.pnl ?? 0)} → ${x.v}`));
+    watches.forEach(x => L.push(`• ${short(x.name)} 예약가 ${money(x.buy, x.sym)} → ${x.v}`));
+    L.push('판단 보조용. 매수는 직접, 분할로.');
   } else {
     // 중간 시간대: 바뀐 것만
     for (const x of holds) {
@@ -292,5 +333,5 @@ async function main() {
   if (!DRY) { fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true }); fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1)); }
 }
 
-module.exports = { hk, judgeHolding, judgeWatch, score, scoreItems, chunk200, chart, rss, news, trumpPosts, send, kstNow, pct, sgn, cfg, state, STATE_FILE, REPORT_URL };
+module.exports = { newsDays, hk, judgeHolding, judgeWatch, score, scoreItems, chunk200, chart, rss, news, trumpPosts, send, kstNow, pct, sgn, cfg, state, STATE_FILE, REPORT_URL };
 if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });

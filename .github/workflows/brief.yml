@@ -14,6 +14,10 @@ on:
 
 concurrency: brief
 
+permissions:
+  contents: write   # 암호화된 카카오 토큰(kakao.enc) 커밋용
+  actions: write    # 60일 무활동 자동 정지 방지용
+
 jobs:
   run:
     runs-on: ubuntu-latest
@@ -46,3 +50,17 @@ jobs:
         with:
           path: .state
           key: state-${{ github.run_id }}
+      - name: 새 카카오 토큰(암호화) 저장소에 저장
+        if: always()
+        run: |
+          if [ -f kakao.enc ] && [ -n "$(git status --porcelain kakao.enc)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add kakao.enc && git commit -m "카카오 토큰 갱신 (암호화)" && git push && echo "토큰 저장함"
+          fi
+      - name: 자동 실행 정지 방지 (매월 1일)
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(date -u +%d)" = "01" ] && [ "$(date -u +%H)" -lt 3 ]; then gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/brief.yml/enable" && echo "워크플로 유지 신호 보냄"; fi

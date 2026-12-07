@@ -4,6 +4,7 @@
 //   점수 3 이상 → 바로 카톡 / 수업·근로 시간(평일 10~14시)과 밤(0~7시)엔 5 이상만 / 그 아래는 다음 아침·밤 브리핑에 합쳐요.
 //   node monitor.js --dry   → 카톡 안 보내고 화면에만
 const B = require('./briefing.js');
+const P = require('./policy.js');
 const { hk, chart, rss, trumpPosts, scoreItems, send, kstNow, pct, sgn, cfg, state } = B;
 const fs = require('fs');
 const path = require('path');
@@ -27,9 +28,9 @@ const QUERIES = [
   ['geopolitical', 'en'], ['government shutdown', 'en'],
 ];
 // 큰 일을 뜻하는 단어 (뉴스 여러 개에 같이 나오면 경보)
-const SEVERE = ['속보', '긴급', '폭락', '급락', '패닉', '전쟁', '공습', '침공', '셧다운', '디폴트', '파산', '서킷브레이커', '사이드카',
-  'breaking', 'crash', 'plunge', 'selloff', 'sell-off', 'turmoil', 'war', 'invasion', 'strike', 'shutdown', 'default', 'bankruptcy',
-  'emergency', 'halt', 'circuit breaker', 'surge', 'soar', 'spike'];
+// surge·soar·war·strike처럼 평소에도 흔한 단어는 뺐어요 (12/7 알림이 너무 잦았던 원인)
+const SEVERE = ['속보', '폭락', '급락', '패닉', '전쟁 발발', '공습', '침공', '셧다운', '디폴트', '파산', '서킷브레이커', '사이드카',
+  'crash', 'plunge', 'selloff', 'sell-off', 'turmoil', 'invasion', 'shutdown', 'default', 'bankruptcy', 'circuit breaker', 'market rout'];
 
 const gnews = (q, lang) => rss(lang === 'ko'
   ? `https://news.google.com/rss/search?q=${encodeURIComponent(q + ' when:1d')}&hl=ko&gl=KR&ceid=KR:ko`
@@ -89,7 +90,7 @@ async function main() {
     for (const w of SEVERE) if (low.includes(w)) (bySevere[w] = bySevere[w] || []).push(it);
   }
   for (const [w, items] of Object.entries(bySevere)) {
-    if (items.length >= 3) add(items.length >= 6 ? 5 : 3, `n:${w}:${day}`, `📰 "${w}" 기사 ${items.length}건: ${items[0].title.slice(0, 80)}`);
+    if (items.length >= 4) add(items.length >= 8 ? 5 : 3, `n:${w}:${day}`, `📰 "${w}" 기사 ${items.length}건: ${items[0].title.slice(0, 80)}`);
   }
   const { scored } = scoreItems(uniq);
   scored.filter(x => x.mine && x.s <= -3).slice(0, 2).forEach(x => add(3, `m:${x.link}`, `📰 ${x.mine} 악재 [${x.s}] ${x.title.slice(0, 80)}`));
@@ -99,6 +100,19 @@ async function main() {
   const tp = scoreItems(tpRaw);
   tp.scored.filter(t => !state.seen.includes(t.link) && Math.abs(t.s) >= 3)
     .forEach(t => add(Math.abs(t.s) >= 5 ? 5 : 3, `t:${t.link}`, `🇺🇸 트럼프 [${t.s}] ${t.title.slice(0, 90)}`));
+
+  // 4-2) 정책 방향 전환: 7일 뉴스로 본 정책 쏠림이 뒤집히면 경보 (주제마다 3일에 한 번)
+  const themes = await P.analyzePolicy({ fetchNews: B.newsDays, trump: await trumpPosts(168) });
+  state.policy = state.policy || {};
+  for (const t of themes) {
+    const before = state.policy[t.id];
+    if (t.change === '방향 전환' || (before && t.state !== '팽팽함' && before !== '팽팽함' && before !== t.state)) {
+      const mine = cfg.holdings.filter(h => t.winners.includes(h.sym) || t.losers.includes(h.sym)).map(h => `${h.name}${t.winners.includes(h.sym) ? ' 수혜' : ' 피해'}`);
+      add(mine.length ? 5 : 4, `p:${t.id}:${t.state}:${Math.floor(Date.now() / (3 * 864e5))}`,
+        `🧭 ${t.name} 방향 전환 → ${t.state}. 수혜 ${t.winners.join('·') || '-'} / 피해 ${t.losers.join('·') || '-'}${mine.length ? '. 내 종목: ' + mine.join(', ') : ''}`);
+    }
+    if (t.state !== '팽팽함') state.policy[t.id] = t.state;
+  }
 
   // 5) 경제 일정: 24시간 안에 나오는 큰 지표 (하루 한 번만)
   const cal = await calendar(), calN = cal.length;
@@ -117,7 +131,7 @@ async function main() {
   const held = alerts.filter(a => a.pts < need);
   if (go.length) {
     await send([`⚡ ${hhmm} 큰 변화 ${go.length}건`, ...go.slice(0, 8).map(a => a.text),
-      '자세한 분석은 다음 PC 분석 때. 바로 매매하지 말기.']);
+      '자세한 건 다음 브리핑·메일 분석에서. 바로 매매하지 말기.']);
     go.forEach(a => { state.alerts[a.key] = Date.now(); });
   }
   // 수업 시간에 보류된 건 다음 실행 때 다시 보도록 표시하지 않음
