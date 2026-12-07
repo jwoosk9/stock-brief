@@ -154,8 +154,7 @@ async function main() {
   const go = alerts.filter(a => a.pts >= need).sort((a, b) => b.pts - a.pts);
   const held = alerts.filter(a => a.pts < need);
   if (go.length) {
-    await send([`⚡ ${hhmm} 큰 변화 ${go.length}건`, ...go.slice(0, 8).map(a => a.text),
-      '자세한 건 다음 브리핑·메일 분석에서. 바로 매매하지 말기.']);
+    await send([`⚡ ${hhmm} 큰 변화 ${go.length}건 (바로 매매 말기)`, ...go.slice(0, 6).map(a => a.text)], 2);
     go.forEach(a => { state.alerts[a.key] = Date.now(); });
   }
   // 수업 시간에 보류된 건 다음 실행 때 다시 보도록 표시하지 않음

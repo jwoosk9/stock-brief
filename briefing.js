@@ -180,14 +180,15 @@ function chunk200(lines) {
   }
   return out.filter(Boolean);
 }
-async function send(lines) {
+// 카톡은 메시지 하나에 200자가 한계라 maxParts개까지만 보내요 (중요한 것부터 앞에 둠)
+async function send(lines, maxParts = 3) {
   const parts = chunk200(lines);
   const quiet = !!process.env.GITHUB_ACTIONS;   // 공개 로그에 내용 안 남기기
   if (DRY) { parts.forEach((p, i) => console.log(quiet ? `카톡 ${i + 1}/${parts.length} (${p.length}자)` : `--- 카톡 ${i + 1}/${parts.length} (${p.length}자)\n${p}`)); return; }
   const token = await kakaoToken();
   if (!token) { console.log(`[카카오 설정 없음] 보낼 메시지 ${parts.length}개` + (quiet ? '' : '\n' + parts.join('\n---\n'))); return; }
-  for (const p of parts.slice(0, 8)) {
-    const tpl = { object_type: 'text', text: p, link: { web_url: REPORT_URL, mobile_web_url: REPORT_URL }, button_title: '시장 보기' };
+  for (const p of parts.slice(0, maxParts)) {
+    const tpl = { object_type: 'text', text: p, link: { web_url: REPORT_URL, mobile_web_url: REPORT_URL }, button_title: '보기' };
     const r = await fetch('https://kapi.kakao.com/v2/api/talk/memo/default/send', {
       method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: new URLSearchParams({ template_object: JSON.stringify(tpl) }),
     });
@@ -295,26 +296,25 @@ async function main() {
     const live = themes.filter(t => t.state !== '팽팽함' || t.change);
     const short = n => n.replace(/\(.*\)/, '');
     // 1) 결론
-    L.push(`📊 ${today.slice(5)} ${hhmm} 정책 방향 브리핑`);
-    L.push('움직이는 정책: ' + (live.slice(0, 3).map(t => `${t.name} ${t.state}${t.change ? '(' + t.change + ')' : ''}`).join(' · ') || '뚜렷한 방향 없음'));
+    L.push(`📊 ${today.slice(5)} ${hhmm} 정책 브리핑`);
+    if (!live.length) L.push('뚜렷하게 움직이는 정책 없음');
     if (expo.length) expo.forEach(e => L.push(`내 ${short(e.name)}: ${e.plus.length ? e.plus.join('·') + ' 수혜' : ''}${e.plus.length && e.minus.length ? ' / ' : ''}${e.minus.length ? e.minus.join('·') + ' 피해' : ''}`));
     else L.push('내 종목은 지금 뚜렷한 정책 수혜·피해 쪽에 안 걸려 있어');
     // 2) 주제별 근거 (상위 3개)
     live.slice(0, 3).forEach((t, i) => {
-      L.push(`${'①②③'[i]} ${t.name}: ${t.state}${t.change ? ', ' + t.change : ''} (최근2일 ${t.recent.up}:${t.recent.down}, 이전5일 ${t.prior.up}:${t.prior.down})`);
-      if (t.evidence) L.push(`근거: ${t.evidence.slice(0, 70)}`);
-      if (t.winners.length || t.losers.length) L.push(`수혜 ${t.winners.join('·') || '-'} / 피해 ${t.losers.join('·') || '-'}`);
+      L.push(`${'①②③'[i]} ${t.name} ${t.state}${t.change ? '(' + t.change + ')' : ''} [강:완 최근${t.recent.up}:${t.recent.down} 전${t.prior.up}:${t.prior.down}]${t.winners.length ? ' +' + t.winners.slice(0, 3).join('·') : ''}${t.losers.length ? ' -' + t.losers.slice(0, 3).join('·') : ''}`);
+      if (t.evidence) L.push(`  ${t.evidence.slice(0, 55)}`);
     });
     // 3) 관심 후보 (원칙 적용)
     if (cands.length) {
-      L.push(`관심 후보${cfg.cashUsd ? ` (원칙 8: 한 번 최대 $${Math.floor(cfg.cashUsd / 3)})` : ''}`);
-      cands.forEach(c => L.push(`• ${c.sym} [${c.theme}]: ${c.v}, ${c.why}`));
+      L.push(`후보${cfg.cashUsd ? `(1회 최대 $${Math.floor(cfg.cashUsd / 3)})` : ''}`);
+      cands.forEach(c => L.push(`• ${c.sym} ${c.theme}: ${c.v}`));
     }
     // 4) 내 종목 판정 한 줄씩
-    L.push(macro.map(m => `${m.n} ${sgn(m.d1)}`).join(' · ') + ` · 이벤트 ${macroEv}${macroEv <= R.eventBlock ? '(신규매수 보류)' : ''}`);
-    holds.forEach(x => L.push(`• ${short(x.name)} ${sgn(x.pnl ?? 0)} → ${x.v}`));
+    L.push(macro.map(m => `${m.n} ${sgn(m.d1)}`).join(' ') + (macroEv <= R.eventBlock ? ' 신규매수 보류' : ''));
+    L.push(holds.map(x => `${short(x.name)} ${x.v}`).join(' / '));
     watches.forEach(x => L.push(`• ${short(x.name)} 예약가 ${money(x.buy, x.sym)} → ${x.v}`));
-    L.push('판단 보조용. 매수는 직접, 분할로.');
+    L.push('판단 보조용');
   } else {
     // 중간 시간대: 바뀐 것만
     for (const x of holds) {
