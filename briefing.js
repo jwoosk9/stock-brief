@@ -195,6 +195,12 @@ async function send(lines, maxParts = 3) {
     if (!r.ok) throw new Error('카톡 전송 실패: HTTP ' + r.status);
     await sleep(800);
   }
+  // 보낸 문구 확인용: 공개 로그라 암호화해서 남김 (카카오 시크릿 있는 사람만 풀 수 있음)
+  if (quiet) {
+    const c = require('crypto'), iv = c.randomBytes(12), ci = c.createCipheriv('aes-256-gcm', kkKey(), iv);
+    const e = Buffer.concat([ci.update(parts.slice(0, maxParts).join('\n---\n'), 'utf8'), ci.final()]);
+    console.log('SENT ' + [iv, ci.getAuthTag(), e].map(x => x.toString('base64')).join('.'));
+  }
 }
 
 // ---------- 기존 신호 엔진(signals.js) 결과 같이 보기 ----------
