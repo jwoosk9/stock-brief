@@ -17,7 +17,17 @@ const STATE_FILE = path.join(DIR, '.state', 'state.json');   // GitHub 캐시에
 const REPORT_URL = 'https://finance.yahoo.com/';   // 카톡 버튼 (개인 정보 없는 페이지)
 
 // 공개 저장소라 내 종목·원칙은 GitHub 비밀값(PORTFOLIO_JSON, PRINCIPLES_MD)에서 읽어요. 없으면 파일(테스트용).
-const cfg = JSON.parse(process.env.PORTFOLIO_JSON || fs.readFileSync(path.join(DIR, fs.existsSync(path.join(DIR, 'portfolio.private.json')) ? 'portfolio.private.json' : 'portfolio.example.json'), 'utf8'));
+// portfolio.enc(카카오 시크릿으로 암호화한 최신 보유 목록)가 있으면 비밀값보다 우선. 클라우드에서도 보유 목록을 고칠 수 있게
+function encPortfolio() {
+  try {
+    const f = path.join(DIR, 'portfolio.enc');
+    if (!fs.existsSync(f) || !process.env.KAKAO_CLIENT_SECRET) return '';
+    const [iv, tag, e] = fs.readFileSync(f, 'utf8').trim().split('.').map(x => Buffer.from(x, 'base64'));
+    const d = require('crypto').createDecipheriv('aes-256-gcm', kkKey(), iv); d.setAuthTag(tag);
+    return Buffer.concat([d.update(e), d.final()]).toString('utf8');
+  } catch (e) { console.log('portfolio.enc 못 읽음, 비밀값 사용'); return ''; }
+}
+const cfg = JSON.parse(encPortfolio() || process.env.PORTFOLIO_JSON || fs.readFileSync(path.join(DIR, fs.existsSync(path.join(DIR, 'portfolio.private.json')) ? 'portfolio.private.json' : 'portfolio.example.json'), 'utf8'));
 const PRINCIPLES = process.env.PRINCIPLES_MD || (fs.existsSync(path.join(DIR, 'PRINCIPLES.private.md')) ? fs.readFileSync(path.join(DIR, 'PRINCIPLES.private.md'), 'utf8') : '');
 const R = cfg.rules;
 const state = fs.existsSync(STATE_FILE) ? JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) : {};
@@ -309,8 +319,9 @@ async function main() {
     const blocked = macroEv <= R.eventBlock;
     const sell = holds.find(x => x.v === '남은 물량 재평가') || holds.find(x => x.v === '반익');
     // 12/7 사용자 결정: 손실 중인 종목은 전부 정리. exitBelowPct(기본 0%)보다 낮으면 정리 대상
-    const exitPct = R.exitBelowPct == null ? 0 : R.exitBelowPct;
-    const exits = holds.filter(x => x.pnl != null && x.pnl < exitPct).sort((a, b) => a.pnl - b.pnl);
+    // 정리 대상 목록은 rules.exitBelowPct를 넣었을 때만 (12/7 사용자가 손실 3종목은 남겨 둠)
+    const exits = R.exitBelowPct == null ? [] : holds.filter(x => x.pnl != null && x.pnl < R.exitBelowPct).sort((a, b) => a.pnl - b.pnl);
+    const reviews = holds.filter(x => x.v === '재검토');
     // 정책 흐름마다 실제 종목 이름 붙이기
     const who = t => {
       const w = t.winners.slice(0, 3).map(P.ko), l = t.losers.slice(0, 3).map(P.ko);
@@ -333,7 +344,7 @@ async function main() {
     } else if (!blocked && cBuy && max) {
       used = live.find(t => t.name === cBuy.theme);
       L.push(`오늘 할 일: 사기, ${P.koLong(cBuy.sym)} 조금, ${max}달러 이하로`);
-      L.push(`${used ? used.say + ' ' : ''}${j(P.ko(cBuy.sym), '은', '는')} 최근 20일 평균 가격보다 ${r0(cBuy.gap)}% 싸서 나눠 사기 첫 번째로 괜찮은 자리야.`);
+      L.push(`${used ? used.easy + ' 흐름에서 유리한 쪽이고, ' : ''}최근 20일 평균 가격보다 ${r0(cBuy.gap)}% 싸. 사기 전에 이 회사가 3년 뒤 왜 더 커질지 한 줄 써 보고, 못 쓰면 사지 마.`);
     } else {
       L.push('오늘 할 일: 기다리기. 안 사고 안 팔아도 돼');
       if (blocked) L.push('오늘은 시장에 나쁜 뉴스가 많아. 이런 날 새로 사면 더 떨어질 때 버티기 힘들어서 쉬는 게 원칙이야.');
@@ -344,6 +355,7 @@ async function main() {
         L.push(`${used.say}${who(used)} ${high ? '다만 관련 주식이 이미 많이 올라서 지금 사면 비싸게 사는 거야. 좀 내려올 때까지 기다려.' : '다만 관련 주식이 아직 평소 가격 근처라 싸게 살 자리는 아니야.'}`);
       } else L.push('정책 쪽으로 크게 바뀐 뉴스가 없어. 이런 날은 아무것도 안 하는 게 제일 좋아.');
     }
+    if (reviews.length && !exits.length) L.push(`${j(reviews.map(x => nm(x.name)).join(', '), '은', '는')}${reviews.length > 1 ? ' 모두' : ''} 25% 넘게 손실이고 산 이유가 안 적혀 있어. 원칙 5번대로 이유를 다시 써 보고, 못 쓰면 오를 때 조금씩 줄여. 그 전엔 더 사지 마.`);
     // 내 종목에 걸린 정책 (최대 2개)
     expo.slice(0, 2).forEach(e => {
       const good = themes.filter(t => e.plus.includes(t.name)).map(t => t.easy), bad = themes.filter(t => e.minus.includes(t.name)).map(t => t.easy);
@@ -352,7 +364,7 @@ async function main() {
     });
     // 위에서 안 쓴 흐름 하나 더
     const other = live.find(t => t !== used);
-    if (other && L.join('').length < 480) L.push(`참고로 ${other.say}${who(other)}`);
+    if (other && chunk200([...L, `참고로 ${other.say}${who(other)}`]).length <= 3) L.push(`참고로 ${other.say}${who(other)}`);
     // 마무리 문구 때문에 카톡이 하나 더 늘면 생략 (메시지 적게)
     if (chunk200([...L, '참고용이야. 주문은 네가 직접 판단해서 해.']).length === chunk200(L).length) L.push('참고용이야. 주문은 네가 직접 판단해서 해.');
   } else {
