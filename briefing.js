@@ -308,16 +308,25 @@ async function main() {
     const max = cfg.cashUsd ? Math.floor(cfg.cashUsd / 3) : 0;
     const blocked = macroEv <= R.eventBlock;
     const sell = holds.find(x => x.v === '남은 물량 재평가') || holds.find(x => x.v === '반익');
-    const review = holds.filter(x => x.v === '재검토').sort((a, b) => a.pnl - b.pnl)[0];
+    // 12/7 사용자 결정: 손실 중인 종목은 전부 정리. exitBelowPct(기본 0%)보다 낮으면 정리 대상
+    const exitPct = R.exitBelowPct == null ? 0 : R.exitBelowPct;
+    const exits = holds.filter(x => x.pnl != null && x.pnl < exitPct).sort((a, b) => a.pnl - b.pnl);
+    // 정책 흐름마다 실제 종목 이름 붙이기
+    const who = t => {
+      const w = t.winners.slice(0, 3).map(P.ko), l = t.losers.slice(0, 3).map(P.ko);
+      return (w.length ? ` 유리한 종목은 ${j(w.join(', '), '이야', '야')}.` : '') + (l.length ? ` 불리한 종목은 ${j(l.join(', '), '이야', '야')}.` : '');
+    };
     const wBuy = watches.find(x => x.v === '예약가 도달');
     const cBuy = cands.find(c => c.v === '분할 1차 가능');
     let used = null;
-    if (sell) {
+    if (exits.length) {
+      L.push(`오늘 할 일: 팔기, 정리하기로 한 ${exits.map(x => nm(x.name)).join(', ')}`);
+      L.push('손실 중인 종목은 정리하기로 정했지. 한 번에 팔든 나눠 팔든 괜찮은데, 정한 일은 미루지 않는 게 좋아.');
+      if (today.slice(5, 7) === '12') L.push('올해 해외주식으로 번 돈이 있으면 12월 마지막 주 전에 팔아야 그 이익에서 이번 손실이 빠져서 세금이 줄어(손익통산).');
+      if (sell) L.push(`그리고 ${j(nm(sell.name), '은', '는')} 산 값보다 ${r0(sell.pnl)}% 올라서 원칙대로 절반 팔 차례야.`);
+    } else if (sell) {
       L.push(`오늘 할 일: 팔기, ${nm(sell.name)} 절반`);
       L.push(`산 값보다 ${r0(sell.pnl)}% 올랐어. 네 원칙대로 ${R.halfTakePct}% 넘게 오르면 절반은 팔아서 번 돈을 챙겨 둬.`);
-    } else if (review) {
-      L.push(`오늘 할 일: 팔지 말지 정하기, ${nm(review.name)}`);
-      L.push(`산 값보다 ${r0(review.pnl)}% 떨어졌는데 왜 샀는지 적어 둔 게 없어. 산 이유를 지금 한 줄로 못 쓰면 정리하는 게 네 원칙이야.`);
     } else if (!blocked && wBuy && max) {
       L.push(`오늘 할 일: 사기, ${nm(wBuy.name)} 조금, ${max}달러 이하로`);
       L.push(`네가 사고 싶다고 적어 둔 종목이 최근 ${R.buyMa}일 평균 가격보다 ${R.buyDiscountPct}% 넘게 싸졌어. 한 번에 다 사지 말고 세 번에 나눠 사는 것 중 첫 번째야.`);
@@ -332,7 +341,7 @@ async function main() {
         used = live[0];
         const hot = cands.filter(c => c.theme === used.name);
         const high = hot.some(c => c.v === '추격금지' || c.v === '눌림 대기');
-        L.push(`${used.say} ${high ? '다만 관련 주식이 이미 많이 올라서 지금 사면 비싸게 사는 거야. 좀 내려올 때까지 기다려.' : '다만 관련 주식이 아직 평소 가격 근처라 싸게 살 자리는 아니야.'}`);
+        L.push(`${used.say}${who(used)} ${high ? '다만 관련 주식이 이미 많이 올라서 지금 사면 비싸게 사는 거야. 좀 내려올 때까지 기다려.' : '다만 관련 주식이 아직 평소 가격 근처라 싸게 살 자리는 아니야.'}`);
       } else L.push('정책 쪽으로 크게 바뀐 뉴스가 없어. 이런 날은 아무것도 안 하는 게 제일 좋아.');
     }
     // 내 종목에 걸린 정책 (최대 2개)
@@ -343,8 +352,9 @@ async function main() {
     });
     // 위에서 안 쓴 흐름 하나 더
     const other = live.find(t => t !== used);
-    if (other && L.join('').length < 380) L.push(`참고로 ${other.say}`);
-    L.push('참고용이야. 주문은 네가 직접 판단해서 해.');
+    if (other && L.join('').length < 480) L.push(`참고로 ${other.say}${who(other)}`);
+    // 마무리 문구 때문에 카톡이 하나 더 늘면 생략 (메시지 적게)
+    if (chunk200([...L, '참고용이야. 주문은 네가 직접 판단해서 해.']).length === chunk200(L).length) L.push('참고용이야. 주문은 네가 직접 판단해서 해.');
   } else {
     // 중간 시간대: 바뀐 것만
     for (const x of holds) {
