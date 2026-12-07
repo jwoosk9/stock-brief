@@ -292,39 +292,62 @@ async function main() {
   // ----- 카톡 -----
   const newTrump = trump.scored.filter(t => !state.seen.includes(t.link));
   const L = [];
+  const nm = n => n.replace(/\(.*\)/, '').trim();
+  // 받침 있으면 a, 없으면 b (이/가, 은/는)
+  const j = (w, a, b2) => { const c = w.trim().charCodeAt(w.trim().length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? w + a : w + b2; };
+  const r0 = x => Math.abs(Math.round(x));
   if (!WATCH) {
-    const live = themes.filter(t => t.state !== '팽팽함' || t.change);
-    const short = n => n.replace(/\(.*\)/, '');
-    // 1) 결론
-    L.push(`📊 ${today.slice(5)} ${hhmm} 정책 브리핑`);
-    if (!live.length) L.push('뚜렷하게 움직이는 정책 없음');
-    if (expo.length) expo.forEach(e => L.push(`내 ${short(e.name)}: ${e.plus.length ? e.plus.join('·') + ' 수혜' : ''}${e.plus.length && e.minus.length ? ' / ' : ''}${e.minus.length ? e.minus.join('·') + ' 피해' : ''}`));
-    else L.push('내 종목은 지금 뚜렷한 정책 수혜·피해 쪽에 안 걸려 있어');
-    // 2) 주제별 근거 (상위 3개)
-    live.slice(0, 3).forEach((t, i) => {
-      L.push(`${'①②③'[i]} ${t.name} ${t.state}${t.change ? '(' + t.change + ')' : ''} [강:완 최근${t.recent.up}:${t.recent.down} 전${t.prior.up}:${t.prior.down}]${t.winners.length ? ' +' + t.winners.slice(0, 3).join('·') : ''}${t.losers.length ? ' -' + t.losers.slice(0, 3).join('·') : ''}`);
-      if (t.evidence) L.push(`  ${t.evidence.slice(0, 55)}`);
-    });
-    // 3) 관심 후보 (원칙 적용)
-    if (cands.length) {
-      L.push(`후보${cfg.cashUsd ? `(1회 최대 $${Math.floor(cfg.cashUsd / 3)})` : ''}`);
-      cands.forEach(c => L.push(`• ${c.sym} ${c.theme}: ${c.v}`));
+    // 중학생도 알 수 있게: 첫 줄은 오늘 할 일 하나, 그다음 이유 한두 문장, 기호·약어 없이
+    const live = themes.filter(t => t.state !== '팽팽함');
+    const max = cfg.cashUsd ? Math.floor(cfg.cashUsd / 3) : 0;
+    const blocked = macroEv <= R.eventBlock;
+    const sell = holds.find(x => x.v === '남은 물량 재평가') || holds.find(x => x.v === '반익');
+    const review = holds.filter(x => x.v === '재검토').sort((a, b) => a.pnl - b.pnl)[0];
+    const wBuy = watches.find(x => x.v === '예약가 도달');
+    const cBuy = cands.find(c => c.v === '분할 1차 가능');
+    let used = null;
+    if (sell) {
+      L.push(`오늘 할 일: 팔기, ${nm(sell.name)} 절반`);
+      L.push(`산 값보다 ${r0(sell.pnl)}% 올랐어. 네 원칙대로 ${R.halfTakePct}% 넘게 오르면 절반은 팔아서 번 돈을 챙겨 둬.`);
+    } else if (review) {
+      L.push(`오늘 할 일: 팔지 말지 정하기, ${nm(review.name)}`);
+      L.push(`산 값보다 ${r0(review.pnl)}% 떨어졌는데 왜 샀는지 적어 둔 게 없어. 산 이유를 지금 한 줄로 못 쓰면 정리하는 게 네 원칙이야.`);
+    } else if (!blocked && wBuy && max) {
+      L.push(`오늘 할 일: 사기, ${nm(wBuy.name)} 조금, ${max}달러 이하로`);
+      L.push(`네가 사고 싶다고 적어 둔 종목이 최근 ${R.buyMa}일 평균 가격보다 ${R.buyDiscountPct}% 넘게 싸졌어. 한 번에 다 사지 말고 세 번에 나눠 사는 것 중 첫 번째야.`);
+    } else if (!blocked && cBuy && max) {
+      used = live.find(t => t.name === cBuy.theme);
+      L.push(`오늘 할 일: 사기, ${P.koLong(cBuy.sym)} 조금, ${max}달러 이하로`);
+      L.push(`${used ? used.say + ' ' : ''}${j(P.ko(cBuy.sym), '은', '는')} 최근 20일 평균 가격보다 ${r0(cBuy.gap)}% 싸서 나눠 사기 첫 번째로 괜찮은 자리야.`);
+    } else {
+      L.push('오늘 할 일: 기다리기. 안 사고 안 팔아도 돼');
+      if (blocked) L.push('오늘은 시장에 나쁜 뉴스가 많아. 이런 날 새로 사면 더 떨어질 때 버티기 힘들어서 쉬는 게 원칙이야.');
+      else if (live.length) {
+        used = live[0];
+        const hot = cands.filter(c => c.theme === used.name);
+        const high = hot.some(c => c.v === '추격금지' || c.v === '눌림 대기');
+        L.push(`${used.say} ${high ? '다만 관련 주식이 이미 많이 올라서 지금 사면 비싸게 사는 거야. 좀 내려올 때까지 기다려.' : '다만 관련 주식이 아직 평소 가격 근처라 싸게 살 자리는 아니야.'}`);
+      } else L.push('정책 쪽으로 크게 바뀐 뉴스가 없어. 이런 날은 아무것도 안 하는 게 제일 좋아.');
     }
-    // 4) 내 종목 판정 한 줄씩
-    L.push(macro.map(m => `${m.n} ${sgn(m.d1)}`).join(' ') + (macroEv <= R.eventBlock ? ' 신규매수 보류' : ''));
-    L.push(holds.map(x => `${short(x.name)} ${x.v}`).join(' / '));
-    watches.forEach(x => L.push(`• ${short(x.name)} 예약가 ${money(x.buy, x.sym)} → ${x.v}`));
-    L.push('판단 보조용');
+    // 내 종목에 걸린 정책 (최대 2개)
+    expo.slice(0, 2).forEach(e => {
+      const good = themes.filter(t => e.plus.includes(t.name)).map(t => t.easy), bad = themes.filter(t => e.minus.includes(t.name)).map(t => t.easy);
+      if (good.length) L.push(`네 ${nm(e.name)}에는 요즘 ${good.join(', ')} 흐름이 유리해.`);
+      if (bad.length) L.push(`네 ${nm(e.name)}에는 요즘 ${bad.join(', ')} 흐름이 불리해. 당장 팔 일은 아니고 지켜보면 돼.`);
+    });
+    // 위에서 안 쓴 흐름 하나 더
+    const other = live.find(t => t !== used);
+    if (other && L.join('').length < 380) L.push(`참고로 ${other.say}`);
+    L.push('참고용이야. 주문은 네가 직접 판단해서 해.');
   } else {
     // 중간 시간대: 바뀐 것만
     for (const x of holds) {
       const prev = state.last[hk(x.sym)];
-      if (prev && prev.v !== x.v) L.push(`🔔 ${x.name.replace(/\(.*\)/, '')} 결론 바뀜: ${prev.v} → ${x.v}`);
-      if (prev && Math.abs(pct(x.px, prev.px)) >= R.watchMovePct) L.push(`📈 ${x.name.replace(/\(.*\)/, '')} 지난 알림 대비 ${sgn(pct(x.px, prev.px))}`);
+      if (prev && Math.abs(pct(x.px, prev.px)) >= R.watchMovePct) L.push(`네 ${j(nm(x.name), '이', '가')} 지난번 알림 때보다 ${r0(pct(x.px, prev.px))}% ${x.px > prev.px ? '올랐어' : '떨어졌어'}.`);
     }
-    for (const x of watches) { const prev = state.last[hk(x.sym)]; if (prev && prev.v !== x.v) L.push(`🔔 ${x.name.replace(/\(.*\)/, '')}: ${prev.v} → ${x.v}`); }
-    newTrump.filter(t => Math.abs(t.s) >= R.watchEventScore).slice(0, 2).forEach(t => L.push(`🇺🇸 트럼프 새 글 [${t.s}] ${t.title.slice(0, 90)}`));
-    if (L.length) L.unshift(`⚡ ${hhmm} 변동 알림`);
+    for (const x of watches) { const prev = state.last[hk(x.sym)]; if (prev && prev.v !== x.v && x.v === '예약가 도달') L.push(`사고 싶다고 적어 둔 ${j(nm(x.name), '이', '가')} 살 만한 가격까지 내려왔어.`); }
+    newTrump.filter(t => Math.abs(t.s) >= R.watchEventScore).slice(0, 2).forEach(t => L.push(`트럼프가 주가에 ${t.s > 0 ? '좋은' : '나쁜'} 쪽 글을 새로 올렸어. ${t.title.slice(0, 90)}`));
+    if (L.length) L.unshift('알림: 바뀐 게 있어. 바로 사고팔지 말고 읽어만 둬.');
   }
   if (L.length) await send(L); else console.log('바뀐 것 없음, 카톡 안 보냄');
 
